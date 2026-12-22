@@ -131,19 +131,50 @@ static inline int64_t gettime_i64()
 
 #elif defined(__GNUC__) && defined(ARCH_RISCV64)
 #include "sys/time.h"
+#if defined(__linux__)
+#include <setjmp.h>
+#include <signal.h>
+static sigjmp_buf bench_sigill_jmp;
+static volatile sig_atomic_t bench_rdcycle_state = 0;
+static void bench_sigill_handler(int sig) {
+    (void)sig;
+    siglongjmp(bench_sigill_jmp, 1);
+}
+#endif
+static inline u64 bench_read_cycles(void) {
+    u64 val = 0;
+#if defined(__linux__)
+    if (bench_rdcycle_state == 0) {
+        struct sigaction sa, old;
+        sa.sa_handler = bench_sigill_handler;
+        sigemptyset(&sa.sa_mask);
+        sa.sa_flags = 0;
+        sigaction(SIGILL, &sa, &old);
+        if (sigsetjmp(bench_sigill_jmp, 1) == 0) {
+            __asm__ volatile("rdcycle %0\n" : "=r"(val));
+            bench_rdcycle_state = 1;
+        } else {
+            bench_rdcycle_state = -1;
+            val = 0;
+        }
+        sigaction(SIGILL, &old, NULL);
+        return val;
+    }
+    if (bench_rdcycle_state < 0)
+        return 0;
+#endif
+    __asm__ volatile("rdcycle %0\n" : "=r"(val));
+    return val;
+}
 #define BENCH_VARS               \
     u64 start_ticks, end_ticks;      \
-    int64_t start_time, end_time                                                              
+    int64_t start_time, end_time
 
 #define COUNTER_START()          \
-  __asm__ volatile               \
-    ("rdcycle %0          \n"    \
-     : "=r" (start_ticks))
+    start_ticks = bench_read_cycles()
 
 #define COUNTER_STOP()           \
-  __asm__ volatile               \
-    ("rdcycle %0          \n"    \
-     : "=r" (end_ticks))
+    end_ticks = bench_read_cycles()
 
 static inline int64_t gettime_i64()
 {
