@@ -149,7 +149,10 @@ static inline u64 bench_read_cycles(void) {
         sa.sa_handler = bench_sigill_handler;
         sigemptyset(&sa.sa_mask);
         sa.sa_flags = 0;
-        sigaction(SIGILL, &sa, &old);
+        if (sigaction(SIGILL, &sa, &old) != 0) {
+            bench_rdcycle_state = -1;
+            return 0;
+        }
         if (sigsetjmp(bench_sigill_jmp, 1) == 0) {
             __asm__ volatile("rdcycle %0\n" : "=r"(val));
             bench_rdcycle_state = 1;
